@@ -576,6 +576,9 @@ http:
         - web
       middlewares:
         - redirect-https
+      # Traefik v3 drops a router without a service ("the service is missing on the
+      # router"): http:// answered 404 instead of redirecting to https://.
+      service: adn-monitor
     adn-monitor:
       rule: "${host_rule}"
       entryPoints:
@@ -648,6 +651,22 @@ adn_docker_traefik_reload() {
 adn_docker_traefik_render_reload() {
   adn_docker_traefik_render || return 1
   adn_docker_traefik_reload
+}
+
+# KEY="value" in deploy.conf (replace or append). ssl enable/disable called this but it
+# was never defined here, so WEB_SSL=1 (and the ACME email/domain) were not saved and the
+# next update or setup went back to HTTP.
+adn_config_set_kv() {
+  local file="$1" key="$2" val="$3" esc
+  [[ -n "$file" && -f "$file" ]] || return 1
+  esc="${val//\\/\\\\}"
+  esc="${esc//\"/\\\"}"
+  if grep -q "^${key}=" "$file"; then
+    KEY="$key" VAL="$esc" awk 'BEGIN{k=ENVIRON["KEY"]; v=ENVIRON["VAL"]} index($0, k "=")==1 {print k "=\"" v "\""; next} {print}' \
+      "$file" >"$file.tmp" && cat "$file.tmp" >"$file" && rm -f "$file.tmp"
+  else
+    printf '%s="%s"\n' "$key" "$esc" >>"$file"
+  fi
 }
 
 adn_docker_ssl_set_enabled() {

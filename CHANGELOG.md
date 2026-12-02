@@ -4,6 +4,14 @@ All notable changes to **ADN-Install** (adn-deploy toolkit) are documented here.
 
 <!-- version list -->
 
+## v2.9.6 (2026-12-02)
+
+### Bug Fixes
+
+- **docker**: CLI starts the stack with host paths; HTTPS redirect and settings saved; editor in the
+  CLI image
+
+
 ## v2.9.5 (2026-12-02)
 
 ### Bug Fixes

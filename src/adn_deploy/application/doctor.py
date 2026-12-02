@@ -150,32 +150,39 @@ def opt_permissions(settings: Settings) -> bool:
     return fails == 0
 
 
-def _traefik_http_ok(http_port: str) -> bool:
-    health_url = f"http://127.0.0.1:{http_port}/api/health"
-    if subprocess.run(
-        ["curl", "-fsS", "-m", "5", health_url], capture_output=True, check=False
-    ).returncode == 0:
-        return True
-    return (
-        subprocess.run(
-            ["curl", "-fsS", "-m", "5", f"http://127.0.0.1:{http_port}/"],
-            capture_output=True,
-            check=False,
-        ).returncode
-        == 0
-    )
+def _traefik_target(settings: Settings | None, http_port: str) -> tuple[str, list[str]]:
+    """Base URL + curl args for probing Traefik on this host.
+
+    With HTTPS on, Traefik only routes the configured domain (anything else is a 404), so
+    probe https://<domain> pinned to 127.0.0.1 instead of http://127.0.0.1.
+    """
+    hosts = (settings.traefik_host_names if settings else "").split()
+    if settings and str(settings.web_ssl).strip() == "1" and hosts and hosts[0] != "_":
+        domain = hosts[0]
+        return f"https://{domain}", ["--resolve", f"{domain}:443:127.0.0.1"]
+    return f"http://127.0.0.1:{http_port}", []
 
 
-def _traefik_ws_ok(http_port: str) -> bool:
-    ws_url = f"http://127.0.0.1:{http_port}/ws"
+def _traefik_http_ok(http_port: str, settings: Settings | None = None) -> bool:
+    base, extra = _traefik_target(settings, http_port)
+    for url in (f"{base}/api/health", f"{base}/"):
+        if subprocess.run(["curl", "-fsS", "-m", "5", *extra, url], capture_output=True, check=False).returncode == 0:
+            return True
+    return False
+
+
+def _traefik_ws_ok(http_port: str, settings: Settings | None = None) -> bool:
+    base, extra = _traefik_target(settings, http_port)
     ws_proc = subprocess.run(
         [
             "curl",
             "-sS",
             "-i",
             "-N",
+            "--http1.1",  # the upgrade is HTTP/1.1; over TLS curl would negotiate HTTP/2
             "-m",
             "5",
+            *extra,
             "-H",
             "Connection: Upgrade",
             "-H",
@@ -184,7 +191,7 @@ def _traefik_ws_ok(http_port: str) -> bool:
             "Sec-WebSocket-Version: 13",
             "-H",
             "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
-            ws_url,
+            f"{base}/ws",
         ],
         capture_output=True,
         text=True,
@@ -201,13 +208,14 @@ def _docker_doctor_retry_traefik(
     *,
     attempts: int = 3,
     delay_sec: float = 2.0,
+    settings: Settings | None = None,
 ) -> tuple[bool, bool]:
     """Return (http_ok, ws_ok) after retrying while Traefik/monitor warm up."""
     http_ok = False
     ws_ok = False
     for attempt in range(1, attempts + 1):
-        http_ok = _traefik_http_ok(http_port)
-        ws_ok = _traefik_ws_ok(http_port)
+        http_ok = _traefik_http_ok(http_port, settings)
+        ws_ok = _traefik_ws_ok(http_port, settings)
         if http_ok and ws_ok:
             break
         if attempt < attempts:
@@ -270,23 +278,24 @@ def docker_doctor(settings: Settings) -> bool:
 
     http_port = os.environ.get("TRAEFIK_HTTP_PORT", "80")
     if shutil.which("curl"):
-        health_url = f"http://127.0.0.1:{http_port}/api/health"
+        base, extra = _traefik_target(settings, http_port)
+        health_url = f"{base}/api/health"
         retry_attempts = int(os.environ.get("DOCTOR_TRAEFIK_RETRIES", "3"))
         retry_delay = float(os.environ.get("DOCTOR_TRAEFIK_RETRY_SEC", "2"))
         http_ok, ws_ok = _docker_doctor_retry_traefik(
-            http_port, attempts=retry_attempts, delay_sec=retry_delay
+            http_port, attempts=retry_attempts, delay_sec=retry_delay, settings=settings
         )
         if http_ok:
             if subprocess.run(
-                ["curl", "-fsS", "-m", "5", health_url], capture_output=True, check=False
+                ["curl", "-fsS", "-m", "5", *extra, health_url], capture_output=True, check=False
             ).returncode == 0:
                 print(f"OK:   traefik -> adn-monitor health ({health_url})")
             else:
-                print(f"OK:   traefik HTTP :{http_port} (health endpoint unavailable)")
+                print(f"OK:   traefik {base} (health endpoint unavailable)")
         else:
-            print(f"WARN: traefik not responding on :{http_port}")
+            print(f"WARN: traefik not responding ({base})")
             fails += 1
-        ws_url = f"http://127.0.0.1:{http_port}/ws"
+        ws_url = f"{base}/ws"
         if ws_ok:
             print(f"OK:   traefik WebSocket upgrade ({ws_url})")
         else:

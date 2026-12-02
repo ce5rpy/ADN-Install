@@ -143,8 +143,28 @@ def _docker_compose_cmd(settings: Settings, *args: str) -> list[str]:
     cmd = ["docker", "compose", "-f", compose_file]
     if Path(env_file).is_file():
         cmd.extend(["--env-file", env_file])
+    if settings.docker and _in_container():
+        # Run from the CLI container: the Docker daemon resolves bind mounts on the host,
+        # so the compose paths must be the host's (from .env), not this container's
+        # /compose/... (Docker would create empty dirs there, e.g. traefik.yml as a dir).
+        host_root = _env_file_value(env_file, "ADN_SERVER_ROOT") or "/opt/adn-docker"
+        cmd = ["env", "-u", "ADN_DOCKER_STATE", "-u", "TRAEFIK_CONFIG_DIR", *cmd, "--project-directory", host_root]
     cmd.extend(["--profile", os.environ.get("ADN_DOCKER_PROFILE", "full"), *args])
     return cmd
+
+
+def _in_container() -> bool:
+    return Path("/.dockerenv").exists()
+
+
+def _env_file_value(env_file: str, key: str) -> str:
+    path = Path(env_file)
+    if not path.is_file():
+        return ""
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.startswith(f"{key}="):
+            return line.split("=", 1)[1].strip().strip('"')
+    return ""
 
 
 def _docker_service_action(settings: Settings, action: str, unit: str) -> int:
