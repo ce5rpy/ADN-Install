@@ -195,7 +195,9 @@ def odtp_available(settings: Settings) -> bool:
     peer = settings.adn_dmr_server_path
     if peer is None or not is_plugin_enabled(settings.paths.plugins, settings.adn_root, "adn-odtp"):
         return False
-    return (peer / "adn-odtp.yaml").is_file() or odtp_example(settings).is_file()
+    # The tree must ship the gateway: adn-odtp.yaml alone is config left by a 2.7 install
+    # (after `adn-deploy version 2.6.1` the server has no --odtp).
+    return odtp_example(settings).is_file()
 
 
 def init_odtp(settings: Settings | None = None) -> None:
@@ -259,7 +261,8 @@ def init_monitor(settings: Settings | None = None) -> None:
     created = copy_if_missing(cfg, example, dest)
     if dest.is_file():
         apply_deploy_overrides(cfg, dest, initial=created)
-    copy_if_missing(cfg, cfg.adn_monitor_path / ".env.example", cfg.adn_monitor_path / ".env")
+    if not cfg.docker:  # Docker passes the monitor settings through compose, not .env
+        copy_if_missing(cfg, cfg.adn_monitor_path / ".env.example", cfg.adn_monitor_path / ".env")
     normalize_env(cfg)
 
 
@@ -788,7 +791,12 @@ def deploy_conf_fix_perms(settings: Settings, conf: Path | None = None) -> None:
         return
     user = settings.adn_user
     if settings.docker:
-        run(settings, "chmod", "644", str(conf), check=False)
+        # Read by the host CLI and the containers; set quietly, only when it differs.
+        if not is_dry_run(settings) and (conf.stat().st_mode & 0o777) != 0o644:
+            try:
+                conf.chmod(0o644)
+            except OSError as exc:
+                print(f"  deploy.conf: chmod 644 failed: {exc}", file=sys.stderr)
         return
     if is_dry_run(settings):
         print(f"[dry-run] chown root:{user} chmod 640 {conf}")
@@ -901,8 +909,6 @@ def nginx_hosts_incomplete(settings: Settings) -> bool:
 
 
 def traefik_acme_email_value(settings: Settings) -> str:
-    from adn_deploy.core.env import get_deploy_kv
-
     conf = settings.adn_deploy_conf
     if conf and conf.is_file():
         return (get_deploy_kv(conf, "TRAEFIK_ACME_EMAIL") or "").strip()

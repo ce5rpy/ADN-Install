@@ -4,6 +4,13 @@ All notable changes to **ADN-Install** (adn-deploy toolkit) are documented here.
 
 <!-- version list -->
 
+## v2.9.4 (2026-12-02)
+
+### Bug Fixes
+
+- Docker setup wizard opens again; ODTP stopped on servers older than 2.7.0
+
+
 ## v2.9.3 (2026-11-21)
 
 ### Bug Fixes

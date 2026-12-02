@@ -64,7 +64,7 @@ class AdnDeployApp(App):
             self.switch_screen(screen)
 
     def _wizard_error(self, message: str, retry: Callable[[], None]) -> None:
-        self.switch_screen(OutputScreen("Setup", message, on_close=retry))
+        self._present_screen(OutputScreen("Setup", message, on_close=retry))
 
     def _leave_wizard(self, code: int = 0) -> None:
         self.exit(code)
@@ -79,11 +79,11 @@ class AdnDeployApp(App):
             f"SERVER_ID, dashboard title{extra}."
         )
         if self._wizard_only:
-            self.switch_screen(
+            self._present_screen(
                 OutputScreen("Setup required", body, on_close=lambda: self._leave_wizard(1))
             )
             return
-        self.switch_screen(
+        self._present_screen(
             OutputScreen(
                 "Setup required",
                 body,
@@ -93,6 +93,8 @@ class AdnDeployApp(App):
 
     def _wizard_step_ids(self) -> list[str]:
         steps = ["server_id", "dashtitle"]
+        if self.settings.docker:
+            steps.append("acme")  # ACME email for HTTPS later; asked before APRS
         if app_config.daprs_plugin_enabled(self.settings):
             steps.append("aprs")
         if not self.settings.docker:
@@ -115,8 +117,9 @@ class AdnDeployApp(App):
 
     def _wizard_label(self, step_id: str) -> str:
         steps = self._wizard_step_ids()
-        idx = steps.index(step_id) + 1
-        return f"Mandatory setup ({idx}/{len(steps)})"
+        if step_id not in steps:  # a title must never stop the wizard
+            return "Mandatory setup"
+        return f"Mandatory setup ({steps.index(step_id) + 1}/{len(steps)})"
 
     def on_mount(self) -> None:
         if self._wizard_only:
@@ -201,7 +204,7 @@ class AdnDeployApp(App):
         default = f"ADN Systems {sid}" if sid else "ADN Systems"
         if cur and not app_config.is_placeholder_dashtitle(str(cur)):
             default = str(cur)
-        self.switch_screen(
+        self._present_screen(
             InputScreen(
                 self._wizard_label("dashtitle"),
                 "Dashboard title (header text)",
@@ -239,7 +242,7 @@ class AdnDeployApp(App):
                 return
             default = self.settings.nginx_server_names
             field = "Panel domain(s), space-separated"
-        self.switch_screen(
+        self._present_screen(
             InputScreen(
                 self._wizard_label("hostname"),
                 field,
@@ -269,7 +272,7 @@ class AdnDeployApp(App):
             self._wizard_daprs_aprs()
             return
         default = app_config.traefik_acme_email_value(self.settings) or "admin@example.com"
-        self.switch_screen(
+        self._present_screen(
             InputScreen(
                 self._wizard_label("acme"),
                 "ACME email for HTTPS later (adn-docker ssl enable)",
@@ -298,7 +301,7 @@ class AdnDeployApp(App):
             self._wizard_next_after_aprs()
             return
         default = app_config.daprs_aprs_default(self.settings)
-        self.switch_screen(
+        self._present_screen(
             InputScreen(
                 self._wizard_label("aprs"),
                 "APRS callsign (base only, e.g. CE5RPY)\n"

@@ -232,6 +232,23 @@ def _odtp_available(settings: Settings) -> bool:
     return odtp_available(settings)
 
 
+def _remove_unit(cfg: Settings, unit: object, reason: str) -> None:
+    """Stop, disable and remove a unit the installed app version cannot run."""
+    if not unit:
+        return
+    dest = cfg.adn_etc_root / "systemd" / "system" / str(unit)
+    if not dest.is_file():
+        return
+    name = str(unit).removesuffix(".service")
+    if not (cfg.staging or cfg.dry_run or cfg.filegen):
+        systemctl(cfg, "disable", "--now", name)
+    if cfg.dry_run:
+        print(f"[dry-run] rm {dest}")
+        return
+    dest.unlink()
+    print(f"  systemd: {name} {reason} — stopped and removed")
+
+
 def deploy_systemd_plugins(settings: Settings | None = None) -> None:
     cfg = settings or init_env()
     plugins_dir = cfg.paths.plugins
@@ -239,6 +256,8 @@ def deploy_systemd_plugins(settings: Settings | None = None) -> None:
         if not is_plugin_enabled(plugins_dir, cfg.adn_root, pid):
             continue
         if pid == "adn-odtp" and not _odtp_available(cfg):
+            _remove_unit(cfg, plugin_get(plugins_dir, pid, "systemd.unit"),
+                         "not available in this adn-server version (needs 2.7.0 or newer)")
             continue
         unit = plugin_get(plugins_dir, pid, "systemd.unit")
         tpl = plugin_get(plugins_dir, pid, "systemd.template")
