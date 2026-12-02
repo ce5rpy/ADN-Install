@@ -92,28 +92,29 @@ class AdnDeployApp(App):
         )
 
     def _wizard_step_ids(self) -> list[str]:
+        """Every step, always shown with its current value (doctor reports what is missing)."""
         steps = ["server_id", "dashtitle"]
-        if self.settings.docker:
-            steps.append("acme")  # ACME email for HTTPS later; asked before APRS
         if app_config.daprs_plugin_enabled(self.settings):
             steps.append("aprs")
-        if not self.settings.docker:
-            steps.append("hostname")
+        steps.append("acme" if self.settings.docker else "hostname")
         return steps
 
-    def _wizard_next_after_dashtitle(self) -> None:
-        if app_config.daprs_plugin_enabled(self.settings):
-            self._wizard_daprs_aprs()
-        elif self.settings.docker:
-            self._wizard_done()
-        else:
-            self._wizard_nginx()
+    def _wizard_show(self, step_id: str) -> None:
+        {
+            "server_id": self._wizard_server_id,
+            "dashtitle": self._wizard_dashtitle,
+            "aprs": self._wizard_daprs_aprs,
+            "hostname": self._wizard_nginx,
+            "acme": self._wizard_acme_email,
+        }[step_id]()
 
-    def _wizard_next_after_aprs(self) -> None:
-        if self.settings.docker:
-            self._wizard_done()
+    def _wizard_next(self, step_id: str) -> None:
+        steps = self._wizard_step_ids()
+        nxt = steps.index(step_id) + 1 if step_id in steps else len(steps)
+        if nxt < len(steps):
+            self._wizard_show(steps[nxt])
         else:
-            self._wizard_nginx()
+            self._wizard_done()
 
     def _wizard_label(self, step_id: str) -> str:
         steps = self._wizard_step_ids()
@@ -132,32 +133,12 @@ class AdnDeployApp(App):
             self._show_main_menu()
 
     def _wizard_resume(self) -> None:
-        """Continue mandatory setup at the first incomplete field."""
+        """Run the setup wizard from the first step; each field shows its current value."""
         from adn_deploy.core.env import init_env
 
         self._quiet(self._bootstrap_wizard_configs)
         self.settings = init_env()
-        cfg = self.settings
-        if app_config.server_id_incomplete(cfg):
-            self._wizard_server_id()
-            return
-        if app_config.dashtitle_incomplete(cfg):
-            self._wizard_dashtitle()
-            return
-        if app_config.daprs_plugin_enabled(cfg) and app_config.daprs_aprs_incomplete(cfg):
-            self._wizard_daprs_aprs()
-            return
-        if not cfg.docker and app_config.nginx_hosts_incomplete(cfg):
-            self._wizard_nginx()
-            return
-        if cfg.docker and app_config.traefik_acme_incomplete(cfg):
-            self._wizard_acme_email()
-            return
-        app_config.mandatory_setup_mark_done(cfg)
-        if self._wizard_only:
-            self._leave_wizard(0)
-        else:
-            self._show_main_menu()
+        self._wizard_show(self._wizard_step_ids()[0])
 
     def _menu_setup_needed(self) -> bool:
         cfg = self.settings
@@ -191,12 +172,9 @@ class AdnDeployApp(App):
                 self._wizard_server_id,
             )
             return
-        self._wizard_dashtitle()
+        self._wizard_next("server_id")
 
     def _wizard_dashtitle(self) -> None:
-        if not app_config.dashtitle_incomplete(self.settings):
-            self._wizard_next_after_dashtitle()
-            return
         peer = self.settings.adn_dmr_server_path / "adn-server.yaml"
         mon = self.settings.adn_monitor_path / "monitor" / "adn-monitor.yaml"
         sid = yaml_store.yaml_get(peer, "GLOBAL.SERVER_ID") if peer.is_file() else ""
@@ -223,25 +201,11 @@ class AdnDeployApp(App):
                 self._wizard_dashtitle,
             )
             return
-        self._wizard_next_after_dashtitle()
+        self._wizard_next("dashtitle")
 
     def _wizard_nginx(self) -> None:
-        if not app_config.nginx_hosts_incomplete(self.settings):
-            if self.settings.docker:
-                self._wizard_acme_email()
-            else:
-                self._wizard_done()
-            return
-        if self.settings.docker:
-            default = (self.settings.traefik_host_names or "_").strip() or "_"
-            field = "Public hostname for Traefik (_ = any host)"
-        else:
-            if not self.settings.nginx_server_names.strip():
-                self._quiet(lambda: app_config.wizard_nginx_hosts_required(self.settings))
-                self._wizard_done()
-                return
-            default = self.settings.nginx_server_names
-            field = "Panel domain(s), space-separated"
+        default = self.settings.nginx_server_names.strip() or "_"
+        field = "Panel domain(s), space-separated (_ = any host)"
         self._present_screen(
             InputScreen(
                 self._wizard_label("hostname"),
@@ -262,15 +226,9 @@ class AdnDeployApp(App):
                 self._wizard_nginx,
             )
             return
-        if self.settings.docker:
-            self._wizard_acme_email()
-        else:
-            self._wizard_done()
+        self._wizard_next("hostname")
 
     def _wizard_acme_email(self) -> None:
-        if not app_config.traefik_acme_incomplete(self.settings):
-            self._wizard_daprs_aprs()
-            return
         default = app_config.traefik_acme_email_value(self.settings) or "admin@example.com"
         self._present_screen(
             InputScreen(
@@ -291,14 +249,11 @@ class AdnDeployApp(App):
                 self._wizard_acme_email,
             )
             return
-        self._wizard_daprs_aprs()
+        self._wizard_next("acme")
 
     def _wizard_daprs_aprs(self) -> None:
         if not app_config.daprs_plugin_enabled(self.settings):
-            self._wizard_next_after_aprs()
-            return
-        if not app_config.daprs_aprs_incomplete(self.settings):
-            self._wizard_next_after_aprs()
+            self._wizard_next("aprs")
             return
         default = app_config.daprs_aprs_default(self.settings)
         self._present_screen(
@@ -325,22 +280,13 @@ class AdnDeployApp(App):
         from adn_deploy.core.env import init_env
 
         self.settings = init_env()
-        self._wizard_next_after_aprs()
+        self._wizard_next("aprs")
 
     def start_mandatory_wizard(self) -> None:
-        """Re-run mandatory setup (SERVER_ID, title, APRS, hostname)."""
+        """Run the setup wizard (SERVER_ID, title, APRS, hostname / ACME email)."""
         self._wizard_resume()
 
     def _wizard_done(self) -> None:
-        if app_config.mandatory_fields_incomplete(self.settings):
-            if app_config.daprs_aprs_incomplete(self.settings) and app_config.daprs_plugin_enabled(
-                self.settings
-            ):
-                self._wizard_daprs_aprs()
-                return
-            if not self.settings.docker and app_config.nginx_hosts_incomplete(self.settings):
-                self._wizard_nginx()
-                return
         if not app_config.mandatory_fields_incomplete(self.settings):
             self._quiet(lambda: app_config.mandatory_setup_mark_done(self.settings))
             if self.settings.docker:

@@ -4,6 +4,13 @@ All notable changes to **ADN-Install** (adn-deploy toolkit) are documented here.
 
 <!-- version list -->
 
+## v2.9.5 (2026-12-02)
+
+### Bug Fixes
+
+- **setup**: The wizard always shows every field; Traefik config repairs itself
+
+
 ## v2.9.4 (2026-12-02)
 
 ### Bug Fixes

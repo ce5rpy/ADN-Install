@@ -30,7 +30,7 @@ curl -fsSL https://raw.githubusercontent.com/ce5rpy/ADN-Install/master/docker-in
 curl -fsSL https://raw.githubusercontent.com/ce5rpy/ADN-Install/master/install.sh | sudo bash
 ```
 
-The installer asks for your Server ID and dashboard name at the end. If it did not ask (for example, it was run without a terminal), run:
+At the end, the installer opens the setup wizard: Server ID, dashboard name, APRS callsign and (Docker) the email for HTTPS. Each field shows its current value, so you can keep it with Enter or change it. Run the wizard again at any time, for example to change a value or if the installer could not open it (no terminal):
 
 ```bash
 sudo adn-docker setup     # Docker

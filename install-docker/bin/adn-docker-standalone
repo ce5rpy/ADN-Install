@@ -288,7 +288,8 @@ adn_docker_registry_up() {
   echo "adn-docker: pulling images ..."
   adn_docker_compose pull
   adn_docker_traefik_render || true
-  adn_docker_compose up -d "$@"
+  adn_docker_compose up -d "$@" || return 1
+  adn_docker_traefik_recreate_if_needed
   adn_docker_compose ps
 }
 
@@ -359,6 +360,7 @@ adn_docker_update() {
     || echo "  WARN: could not pull $(adn_docker_cli_image)" >&2
   adn_docker_traefik_render || true
   adn_docker_compose up -d --remove-orphans "$@" || return 1
+  adn_docker_traefik_recreate_if_needed
   # D-APRS and the ODTP gateway resolve adn-server once at startup; a recreated
   # server gets a new IP, so restart them to reconnect.
   if [[ "$(adn_docker_compose ps -q adn-server 2>/dev/null)" != "$srv_id_before" ]]; then
@@ -450,12 +452,38 @@ adn_docker_traefik_ssl_override_path() {
   printf '%s' "$(adn_docker_traefik_dir)/ssl.override.yml"
 }
 
+# Docker creates an empty directory for a bind-mounted file that is missing when the
+# container starts; writing the file then lands inside it and Traefik fails with
+# "read /etc/traefik/traefik.yml: is a directory". Replace it and recreate Traefik.
+adn_docker_traefik_fix_file() {
+  local f="$1"
+  [[ -d "$f" ]] || return 0
+  if adn_docker_traefik_is_dry_run; then
+    echo "[dry-run] rm -rf $f (directory where a file belongs)"
+    return 0
+  fi
+  rm -rf "$f"
+  echo "  traefik: $f was a directory (created by Docker) — replaced by the file" >&2
+  # The existing container stays bound to the old directory (and fails to start), so it
+  # is removed now; the next compose up creates it on the repaired files.
+  adn_docker_compose rm -sf traefik >/dev/null 2>&1 || true
+  ADN_DOCKER_TRAEFIK_RECREATE=1
+}
+
+adn_docker_traefik_recreate_if_needed() {
+  [[ "${ADN_DOCKER_TRAEFIK_RECREATE:-0}" == "1" ]] || return 0
+  adn_docker_traefik_is_dry_run && return 0
+  echo "  traefik: starting a new container on the repaired config files"
+  adn_docker_compose up -d traefik && ADN_DOCKER_TRAEFIK_RECREATE=0
+}
+
 adn_docker_traefik_ssl_override_write() {
   local tpl dest
   tpl="$(adn_docker_traefik_templates_dir)/ssl.override.yml.in"
   dest="$(adn_docker_traefik_ssl_override_path)"
   [[ -f "$tpl" ]] || { echo "missing traefik ssl override template: $tpl" >&2; return 1; }
   mkdir -p "$(dirname "$dest")"
+  adn_docker_traefik_fix_file "$dest"
   if adn_docker_traefik_is_dry_run; then
     echo "[dry-run] traefik ssl override -> $dest"
     return 0
@@ -492,6 +520,7 @@ adn_docker_traefik_render_static() {
   fi
   [[ -f "$tpl" ]] || { echo "missing traefik template: $tpl" >&2; return 1; }
   mkdir -p "$dir"
+  adn_docker_traefik_fix_file "$dest"
   if adn_docker_traefik_is_dry_run; then
     echo "[dry-run] traefik static -> $dest (ssl=$ssl_on, email=$email)"
     return 0
@@ -512,6 +541,7 @@ adn_docker_traefik_render_dynamic() {
   dest="$dir/dynamic.yml"
   app_port="${MONITOR_APP_PORT:-8080}"
   host_rule="$(adn_docker_traefik_host_rule)"
+  adn_docker_traefik_fix_file "$dest"
   if adn_docker_traefik_ssl_enabled; then
     ssl_on=1
   elif [[ "${WEB_SSL:-0}" == "1" ]]; then
@@ -601,6 +631,10 @@ adn_docker_traefik_render() {
 adn_docker_traefik_reload() {
   if adn_docker_traefik_is_dry_run; then
     echo "[dry-run] traefik reload (restart container)"
+    return 0
+  fi
+  if [[ "${ADN_DOCKER_TRAEFIK_RECREATE:-0}" == "1" ]]; then
+    adn_docker_traefik_recreate_if_needed
     return 0
   fi
   if adn_docker_compose ps --status running --services 2>/dev/null | grep -Fx traefik >/dev/null; then
@@ -855,10 +889,13 @@ adn_docker_main() {
         echo "Start the stack first: adn-docker up" >&2
         exit 1
       fi
+      # The wizard's config sync may start containers: the Traefik files must exist first.
+      adn_docker_traefik_render >/dev/null || true
       adn_docker_run_mandatory_wizard
       adn_docker_after_setup
       ;;
     menu|config|doctor|plugin|preflight)
+      [[ "$cmd" == "doctor" ]] || adn_docker_traefik_render >/dev/null || true
       adn_docker_run_cli "$cmd" "$@" || exit $?
       [[ "$cmd" == "config" || "$cmd" == "menu" ]] && adn_docker_after_setup 2>/dev/null || true
       ;;
