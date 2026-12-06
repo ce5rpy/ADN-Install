@@ -18,6 +18,15 @@ from adn_deploy.domain.plugins import is_plugin_enabled, plugin_peer_stack_enabl
 # ref switch and always restored afterwards, even if upstream starts tracking them.
 PEER_PRESERVE = ("adn-server.yaml", "adn-echo.yaml", "adn-parrot.yaml", "adn-odtp.yaml")
 MONITOR_PRESERVE = (".env", "backend/.env", "monitor/adn-monitor.yaml")
+# Panel branding that sysops replace in the repo itself: kept across updates (backed up,
+# official version checked out, then put back; the panel is rebuilt afterwards).
+MONITOR_KEEP = (
+    "frontend/public/img/logo.png",
+    "frontend/public/img/bk.jpg",
+    "frontend/public/favicon.ico",
+)
+# Local edits backed up and replaced by the official file (not put back).
+MONITOR_RESET = ("frontend/index.html",)
 DAPRS_PRESERVE = (
     "gps_data.cfg",
     "hblink.cfg",
@@ -205,13 +214,41 @@ def _checkout_ref(settings: Settings, dest: Path, target: str, label: str) -> bo
     return False
 
 
+def _status_paths(porcelain: str) -> list[str]:
+    """Paths from `git status --porcelain` lines ("XY path" or "XY old -> new")."""
+    out = []
+    for ln in porcelain.splitlines():
+        if len(ln) > 3:
+            out.append(ln[3:].split(" -> ")[-1].strip().strip('"'))
+    return out
+
+
+def _backup_files(settings: Settings, dest: Path, rel_paths: list[str], label: str) -> Path:
+    root = settings.adn_root / "adn-backups"
+    root.mkdir(parents=True, exist_ok=True)
+    root.chmod(0o700)
+    bdir = root / f"{label}-custom-{datetime.now():%Y%m%d-%H%M%S}"
+    for rel in rel_paths:
+        _copy_preserving_owner(dest / rel, bdir / rel)
+    return bdir
+
+
 def sync_repo_ref(
-    settings: Settings, dest: Path, ref: str, label: str, preserve: tuple[str, ...]
+    settings: Settings,
+    dest: Path,
+    ref: str,
+    label: str,
+    preserve: tuple[str, ...],
+    *,
+    keep: tuple[str, ...] = (),
+    reset: tuple[str, ...] = (),
 ) -> bool:
     """Update an existing clone to ref (branch/tag/SHA; empty = remote default branch).
 
-    Refuses when tracked files have local edits. Config files in ``preserve`` are
-    backed up first and restored after checkout (also when checkout fails).
+    Refuses when tracked files have local edits, except ``keep`` (backed up, put back
+    after the update) and ``reset`` (backed up, official version left in place). Config
+    files in ``preserve`` are backed up first and restored after checkout (also when
+    checkout fails).
     """
     if not repo_is_git_dir(dest):
         print(f"  {label}: {dest} is not a git repo — skip update")
@@ -225,13 +262,22 @@ def sync_repo_ref(
     if status.returncode != 0:
         _git_fail(label, f"git status failed in {dest}", status)
         return False
-    if status.stdout.strip():
+    changed = _status_paths(status.stdout)
+    if any(p not in keep and p not in reset for p in changed):
         print(
             f"  ERROR: {label}: local changes to tracked files in {dest} — commit or stash them first:\n"
             + "\n".join(f"    {ln}" for ln in status.stdout.splitlines()),
             file=sys.stderr,
         )
         return False
+    custom = [p for p in changed if p in keep or p in reset]
+    cdir: Path | None = None
+    if custom:
+        cdir = _backup_files(settings, dest, custom, label)
+        proc = _git(settings, dest, "checkout", "--", *custom)
+        if proc.returncode != 0:
+            _git_fail(label, "could not set aside the customised files", proc)
+            return False
 
     before = _git(settings, dest, "rev-parse", "--short", "HEAD").stdout.strip()
     proc = _git(settings, dest, "fetch", "--tags", "--force", "--prune", "origin")
@@ -254,12 +300,30 @@ def sync_repo_ref(
     finally:
         if bdir:
             restore_local_config(dest, bdir, label)
+        if cdir:
+            _restore_custom_files(dest, cdir, custom, keep, label)
     if not ok:
         return False
     after = _git(settings, dest, "rev-parse", "--short", "HEAD").stdout.strip()
     state = "already at" if before == after else f"{before} ->"
     print(f"  {label}: {state} {after} ({target})")
     return True
+
+
+def _restore_custom_files(
+    dest: Path, cdir: Path, custom: list[str], keep: tuple[str, ...], label: str
+) -> None:
+    kept = [p for p in custom if p in keep]
+    for rel in kept:
+        _copy_preserving_owner(cdir / rel, dest / rel)
+    if kept:
+        print(f"  {label}: your custom files were kept: {', '.join(kept)} (copy: {cdir})")
+    for rel in (p for p in custom if p not in keep):
+        print(
+            f"  WARN: {label}: {rel} had local changes; the official version is now in place.\n"
+            f"        Your copy: {cdir / rel}",
+            file=sys.stderr,
+        )
 
 
 def _skip_clone(settings: Settings) -> bool:
@@ -355,7 +419,7 @@ def clone_monitor(settings: Settings | None = None) -> bool:
     if monitor_tree_ok(dest):
         if repo_is_git_dir(dest) and not cfg.filegen:
             print(f"  monitor: git repo at {dest} — updating")
-            return sync_repo_ref(cfg, dest, cfg.monitor_ref, "monitor", MONITOR_PRESERVE)
+            return sync_repo_ref(cfg, dest, cfg.monitor_ref, "monitor", MONITOR_PRESERVE, keep=MONITOR_KEEP, reset=MONITOR_RESET)
         print(f"  monitor: tree present at {dest}")
         return True
 
@@ -645,7 +709,7 @@ def git_pull_monitor(settings: Settings | None = None) -> bool:
     dest = cfg.adn_monitor_path
     if not dest:
         return True
-    return sync_repo_ref(cfg, dest, cfg.monitor_ref, "monitor", MONITOR_PRESERVE)
+    return sync_repo_ref(cfg, dest, cfg.monitor_ref, "monitor", MONITOR_PRESERVE, keep=MONITOR_KEEP, reset=MONITOR_RESET)
 
 
 def git_pull_daprs(settings: Settings | None = None) -> bool:

@@ -4,6 +4,13 @@ All notable changes to **ADN-Install** (adn-deploy toolkit) are documented here.
 
 <!-- version list -->
 
+## v2.9.7 (2026-12-06)
+
+### Bug Fixes
+
+- **update**: Keep the panel's custom images across monitor updates
+
+
 ## v2.9.6 (2026-12-02)
 
 ### Bug Fixes
