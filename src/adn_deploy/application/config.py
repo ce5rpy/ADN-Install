@@ -150,7 +150,7 @@ def sync_echo_passphrase(settings: Settings) -> None:
         pass
 
 
-def init_peer(settings: Settings | None = None) -> None:
+def init_peer(settings: Settings | None = None, *, restart_plugins: bool = True) -> None:
     cfg = settings or init_env()
     peer = cfg.adn_dmr_server_path
     dest = peer / "adn-server.yaml"
@@ -160,6 +160,39 @@ def init_peer(settings: Settings | None = None) -> None:
         normalize_passphrases(cfg, dest)
         normalize_server_id(cfg, dest)
         sync_echo_passphrase(cfg)
+    init_server_plugins(cfg, restart=restart_plugins)
+
+
+# Server plugins shipped with a template (plugins/<id>/config.example.yaml): the server
+# loads them only when config.yaml exists. git ignores config.yaml, so it is created once
+# and never touched again.
+SERVER_PLUGIN_CONFIGS = ("echo",)
+
+
+def init_server_plugins(settings: Settings | None = None, *, restart: bool = True) -> list[str]:
+    """Bare metal: create plugins/<id>/config.yaml from its template when the plugin exists
+    and has none; then restart adn-server if it is already running (restart=False when the
+    caller restarts it anyway). Docker: the server image's entrypoint does this."""
+    cfg = settings or init_env()
+    if cfg.docker or cfg.adn_dmr_server_path is None:
+        return []
+    enabled: list[str] = []
+    for pid in SERVER_PLUGIN_CONFIGS:
+        pdir = cfg.adn_dmr_server_path / "plugins" / pid
+        example, dest = pdir / "config.example.yaml", pdir / "config.yaml"
+        if not example.is_file() or dest.exists():
+            continue
+        if copy_if_missing(cfg, example, dest):
+            print(f"  plugin {pid}: enabled with the defaults of config.example.yaml ({dest})")
+            enabled.append(pid)
+    if enabled and restart and not (cfg.dry_run or cfg.staging or cfg.filegen):
+        from adn_deploy.infra import systemd
+
+        active = subprocess.run(["systemctl", "is-active", "--quiet", "adn-server"], check=False)
+        if active.returncode == 0:
+            systemd.systemctl(cfg, "restart", "adn-server")
+            print("  adn-server: restarted to load the plugin(s)")
+    return enabled
 
 
 def init_echo(settings: Settings | None = None) -> None:

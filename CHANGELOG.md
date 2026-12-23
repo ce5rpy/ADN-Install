@@ -4,6 +4,13 @@ All notable changes to **ADN-Install** (adn-deploy toolkit) are documented here.
 
 <!-- version list -->
 
+## v2.10.0 (2026-12-23)
+
+### Features
+
+- **plugins**: Enable server plugins shipped with a template (echo)
+
+
 ## v2.9.7 (2026-12-06)
 
 ### Bug Fixes

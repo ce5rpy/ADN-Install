@@ -105,7 +105,7 @@ def run(settings: Settings | None = None, *, reexec: bool = False) -> bool:
         if not _update_one(cfg, pid):
             print(f"  update: {pid} failed — services left unchanged", file=sys.stderr)
             return False
-    app_config.init_peer(cfg)
+    app_config.init_peer(cfg, restart_plugins=False)  # the update restarts the services below
     app_config.init_echo(cfg)
     app_config.init_odtp(cfg)
     app_config.init_daprs(cfg)

@@ -458,3 +458,24 @@ adn_docker_write_config_env() {
   printf 'ADN_CONFIG_PATH=%s\n' "$yaml" >"$mon_root/.env"
   printf 'ADN_CONFIG_PATH=%s\n' "$yaml" >"$mon_root/backend/.env"
 }
+
+# Server plugins shipped with a template (plugins/<id>/config.example.yaml) are loaded only
+# when config.yaml exists. The plugin lives in the image, so its config.yaml is set on every
+# start: the sysop's state/peer/plugins/<id>/config.yaml when there is one (persistent),
+# else the template. No plugin, or a config.yaml already in place: nothing is done.
+ADN_DOCKER_SERVER_PLUGIN_CONFIGS="${ADN_DOCKER_SERVER_PLUGIN_CONFIGS:-echo}"
+adn_docker_enable_server_plugins() {
+  local peer_root="$1" state="${2:-${ADN_DOCKER_STATE:-/docker-state}}" id pdir state_cfg
+  for id in $ADN_DOCKER_SERVER_PLUGIN_CONFIGS; do
+    pdir="$peer_root/plugins/$id"
+    [[ -f "$pdir/config.example.yaml" ]] || continue
+    state_cfg="$state/peer/plugins/$id/config.yaml"
+    if [[ -f "$state_cfg" ]]; then
+      cp "$state_cfg" "$pdir/config.yaml"
+      echo "  plugin $id: config from $state_cfg"
+    elif [[ ! -f "$pdir/config.yaml" ]]; then
+      cp "$pdir/config.example.yaml" "$pdir/config.yaml"
+      echo "  plugin $id: enabled with the defaults of config.example.yaml"
+    fi
+  done
+}

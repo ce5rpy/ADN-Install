@@ -60,6 +60,7 @@ mkdir -p /docker-state/logs 2>/dev/null || true
 
 case "$MODE" in
   server)
+    adn_docker_enable_server_plugins "$PEER_ROOT"
     echo "  adn-server: starting ($SERVER_YAML, LOGGER.LOG_LEVEL=${SERVER_LOG_LEVEL})"
     exec python3 "$PEER_ROOT/adn-server.py" -c "$SERVER_YAML" "$@"
     ;;
