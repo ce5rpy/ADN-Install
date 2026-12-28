@@ -17,10 +17,11 @@ def _run_captured(fn: Callable[[], object]) -> tuple[str, int, object]:
     with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
         try:
             result = fn()
-            if isinstance(result, int):
+            # bool first: it is a subclass of int, so True would be read as exit code 1
+            if isinstance(result, bool):
+                rc = 0 if result else 1
+            elif isinstance(result, int):
                 rc = result
-            elif result is False:
-                rc = 1
         except SystemExit as exc:
             rc = int(exc.code) if isinstance(exc.code, int) else 1
         except Exception as exc:

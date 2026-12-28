@@ -1,4 +1,30 @@
-${ADN_LOG_DIR}/adn-*.log
+${ADN_LOG_DIR}/adn-server.log
+${ADN_LOG_DIR}/adn-odtp.log
+${ADN_LOG_DIR}/adn-echo.log
+{
+    daily
+    rotate 7
+    missingok
+    compress
+    delaycompress
+    dateext
+    dateformat -%Y-%m-%d
+    ifempty
+    create
+    sharedscripts
+
+    postrotate
+        # MainPID is 0 for a stopped or missing unit, and "kill 0" would kill logrotate itself.
+        for unit in adn-server adn-odtp adn-echo; do
+            pid=$(systemctl show --property MainPID --value "$unit" 2>/dev/null)
+            [ -n "$pid" ] && [ "$pid" != 0 ] && kill -USR2 "$pid" 2>/dev/null
+        done
+        true
+    endscript
+}
+
+# No SIGUSR2 handler in daprs, nor in adn-monitor 1.1.0 to 2.8.1: a signal would kill them.
+${ADN_LOG_DIR}/adn-monitor.log
 ${ADN_LOG_DIR}/daprs.log
 {
     daily
@@ -8,16 +34,6 @@ ${ADN_LOG_DIR}/daprs.log
     delaycompress
     dateext
     dateformat -%Y-%m-%d
-    extension .log
     ifempty
-    create
-    sharedscripts
-
-    postrotate
-        kill -USR2 $(systemctl show --property MainPID --value adn-server) 2>/dev/null || true
-        kill -USR2 $(systemctl show --property MainPID --value adn-echo) 2>/dev/null || true
-        kill -USR2 $(systemctl show --property MainPID --value adn-odtp) 2>/dev/null || true
-        kill -USR2 $(systemctl show --property MainPID --value adn-monitor) 2>/dev/null || true
-        kill -USR2 $(systemctl show --property MainPID --value daprs) 2>/dev/null || true
-    endscript
+    copytruncate
 }

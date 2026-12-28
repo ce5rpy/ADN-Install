@@ -4,6 +4,17 @@ All notable changes to **ADN-Install** (adn-deploy toolkit) are documented here.
 
 <!-- version list -->
 
+## v2.10.1 (2026-12-28)
+
+### Bug Fixes
+
+- **logrotate**: Signal only services that reopen their log
+
+- **update**: Keep plugin configs across the adn-server template change
+
+- **wizard**: Move on from the APRS step after a valid callsign
+
+
 ## v2.10.0 (2026-12-23)
 
 ### Features

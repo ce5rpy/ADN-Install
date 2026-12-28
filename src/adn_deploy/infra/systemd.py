@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -22,6 +23,10 @@ _ENVSUBST_UNIT_VARS = (
 )
 
 _SYSTEMD_PLUGINS = ("adn-server", "adn-echo", "adn-odtp", "adn-monitor", "daprs")
+
+# Names left by the old "extension .log" config, e.g. adn-server-2026-12-27.log.gz;
+# the current config names them adn-server.log-2026-12-27 and never matches these.
+_LEGACY_ROTATED_LOG = re.compile(r"(adn-[a-z0-9]+|daprs)(-\d{4}-\d{2}-\d{2})+\.log(\.gz)?")
 
 
 def _host_path(settings: Settings, path: str | Path) -> Path:
@@ -129,6 +134,23 @@ def logrotate_deploy(settings: Settings | None = None) -> None:
     if legacy.is_file() or legacy.is_symlink():
         run(cfg, "rm", "-f", str(legacy))
         print(f"  removed legacy logrotate: {legacy}")
+    remove_legacy_rotated_logs(cfg)
+
+
+def remove_legacy_rotated_logs(settings: Settings) -> None:
+    log_dir = Path(settings.adn_log_dir)
+    if not log_dir.is_dir():
+        return
+    old = sorted(p for p in log_dir.iterdir()
+                 if p.is_file() and _LEGACY_ROTATED_LOG.fullmatch(p.name))
+    if not old:
+        return
+    if is_dry_run(settings):
+        print(f"[dry-run] would remove {len(old)} old rotated logs in {log_dir}")
+        return
+    for p in old:
+        p.unlink(missing_ok=True)
+    print(f"  removed {len(old)} old rotated logs in {log_dir}")
 
 
 def _docker_compose_cmd(settings: Settings, *args: str) -> list[str]:

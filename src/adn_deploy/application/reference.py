@@ -72,7 +72,7 @@ ADN_DEPLOY_PROFILE="full"
 # - peer tree on this host: {peer_path}
 # - monitor tree: {mon_path}
 # - systemd: adn-server, adn-echo, adn-monitor
-# - logrotate: /etc/logrotate.d/adn-server (${{ADN_LOG_DIR}}/adn-*.log)
+# - logrotate: /etc/logrotate.d/adn-server (${{ADN_LOG_DIR}}/<service>.log)
 # - nginx: /etc/nginx/sites-enabled/adn-monitor
 # - UFW rebuild: adn-deploy ships scripts/ufw_rebuild_safe.py (bundled preferred over peer copy)
 """

@@ -16,7 +16,13 @@ from adn_deploy.domain.plugins import is_plugin_enabled, plugin_peer_stack_enabl
 
 # Local config/state kept inside app trees (untracked). Backed up before a git
 # ref switch and always restored afterwards, even if upstream starts tracking them.
-PEER_PRESERVE = ("adn-server.yaml", "adn-echo.yaml", "adn-parrot.yaml", "adn-odtp.yaml")
+# Plugin configs (git-ignored in current adn-server): set aside while checking out a version
+# that still tracks them, and put back.
+PEER_PLUGIN_CONFIGS = ("plugins/voice-announcements/config.yaml", "plugins/echo/config.yaml")
+PEER_PRESERVE = ("adn-server.yaml", "adn-echo.yaml", "adn-parrot.yaml", "adn-odtp.yaml", *PEER_PLUGIN_CONFIGS)
+# Versions before the template change tracked voice-announcements/config.yaml: a sysop's edit
+# there is kept across the update instead of stopping it (it becomes their own, ignored file).
+PEER_KEEP = ("plugins/voice-announcements/config.yaml",)
 MONITOR_PRESERVE = (".env", "backend/.env", "monitor/adn-monitor.yaml")
 # Panel branding that sysops replace in the repo itself: kept across updates (backed up,
 # official version checked out, then put back; the panel is rebuilt afterwards).
@@ -292,10 +298,12 @@ def sync_repo_ref(
     bdir = backup_local_config(settings, dest, preserve, label)
     try:
         if bdir:
-            # Untracked copies would block checkout if upstream starts tracking them.
+            # Untracked copies would block checkout if upstream starts tracking them; a
+            # tracked one (an older version's plugin config) is left for git to update.
             for rel in preserve:
                 if (dest / rel).is_symlink() or (dest / rel).is_file():
-                    (dest / rel).unlink()
+                    if _git(settings, dest, "ls-files", "--error-unmatch", rel).returncode != 0:
+                        (dest / rel).unlink()
         ok = _checkout_ref(settings, dest, target, label)
     finally:
         if bdir:
@@ -370,7 +378,7 @@ def clone_peer(settings: Settings | None = None) -> bool:
     if peer_tree_ok(dest):
         if repo_is_git_dir(dest) and not cfg.filegen:
             print(f"  peer: git repo at {dest} — updating")
-            return sync_repo_ref(cfg, dest, cfg.peer_ref, "peer", PEER_PRESERVE)
+            return sync_repo_ref(cfg, dest, cfg.peer_ref, "peer", PEER_PRESERVE, keep=PEER_KEEP)
         print(f"  peer: tree present at {dest}")
         return True
 
@@ -701,7 +709,7 @@ def git_pull_peer(settings: Settings | None = None) -> bool:
     dest = cfg.adn_dmr_server_path
     if not dest:
         return True
-    return sync_repo_ref(cfg, dest, cfg.peer_ref, "peer", PEER_PRESERVE)
+    return sync_repo_ref(cfg, dest, cfg.peer_ref, "peer", PEER_PRESERVE, keep=PEER_KEEP)
 
 
 def git_pull_monitor(settings: Settings | None = None) -> bool:
